@@ -2,9 +2,9 @@ title: cmd
 description: A bookmark of essential command-line commands for a software engineer's daily tasks
 lang: en-US
 
-# Project page is served from https://tungbq.github.io/cmd
-url: https://tungbq.github.io
-baseurl: /cmd
+# Served from the custom domain in CNAME
+url: https://cmd.tungbq.dev
+baseurl: ""
 
 plugins:
   - jekyll-seo-tag
