@@ -54,7 +54,7 @@ To contribute a change proposal, use the following workflow:
 
 ## Previewing the website locally
 
-All content lives in `README.md`. The website at [tungbq.github.io/cmd](https://tungbq.github.io/cmd) renders that same file through the Jekyll layout in `_layouts/default.html` and the styles in `assets/css/style.css`.
+All content lives in `README.md`. The website at [cmd.tungbq.dev](https://cmd.tungbq.dev) renders that same file through the Jekyll layout in `_layouts/default.html` and the styles in `assets/css/style.css`.
 
 Content changes need no local setup, but if you touch the layout or the styles you can preview the built site with Docker:
 

@@ -1,7 +1,7 @@
 # CLI Commands Reference
 A bookmark of essential command-line commands for a software engineer's daily tasks 📑
 - Source code: [**tungbq/cmd**](https://github.com/tungbq/cmd) ⭐
-- Website: [**https://tungbq.github.io/cmd**](https://tungbq.github.io/cmd)
+- Website: [**https://cmd.tungbq.dev**](https://cmd.tungbq.dev)
 - Contributing guideline: [**here**](https://github.com/tungbq/cmd/blob/main/CONTRIBUTING.md) 📖
 
 ## Table of Contents
