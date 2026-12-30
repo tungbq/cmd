@@ -1065,33 +1065,20 @@ ansible-lint playbook.yml
 
 ## Terraform Commands
 
+### Terraform: everyday commands
+
 ```bash
 # Initialize a Terraform configuration directory
 terraform init
 
+# Reinstall providers/modules after changing versions
+terraform init -upgrade
+
 # Init and migrate TF state files to another location
 terraform init -migrate-state
 
-# Plan the changes required by the Terraform configuration
-terraform plan
-
-# Apply the changes required by the Terraform configuration
-terraform apply
-
-# Create a Terraform execution plan and save it to a file (recommended)
-terraform plan -out="tfplan.out"
-
-# Apply the changes from saved plan
-terraform apply "tfplan.out"
-
-# Apply the changes automatically (use with your own risk, suitable for automation tasks)
-terraform apply -auto-approve
-
-# Apply with secret var
-terraform apply -var-file="secret.tfvars"
-
-# Destroy all the resources managed by Terraform
-terraform destroy
+# Init with backend settings from a file (one file per environment)
+terraform init -reconfigure -backend-config=prod.tfbackend
 
 # Validate the Terraform configuration files
 terraform validate
@@ -1099,30 +1086,39 @@ terraform validate
 # Format Terraform configuration files
 terraform fmt
 
-# Show the current state of Terraform-managed infrastructure
-terraform show
-
-# Refresh the state file with the real infrastructure
-terraform refresh
-
-# List the available Terraform providers
-terraform providers
-
-# Unlock Terraform
-terraform force-unlock <LOCK_ID>
-
-# Reinstall providers/modules after changing versions
-terraform init -upgrade
-
 # Format all files recursively and check formatting in CI
 terraform fmt -recursive
-terraform fmt -check -recursive
+terraform fmt -check -diff -recursive
 
-# Plan/apply only one resource (escape hatch, avoid in normal workflow)
-terraform plan -target=module.network.aws_vpc.main
+# Plan the changes required by the Terraform configuration
+terraform plan
+
+# Create a Terraform execution plan and save it to a file (recommended)
+terraform plan -out="tfplan.out"
+
+# Apply the changes from saved plan
+terraform apply "tfplan.out"
+
+# Apply the changes required by the Terraform configuration
+terraform apply
+
+# Apply the changes automatically (use with your own risk, suitable for automation tasks)
+terraform apply -auto-approve
+
+# Apply with secret var
+terraform apply -var-file="secret.tfvars"
+
+# Set a variable from the environment (here: the variable named "region")
+export TF_VAR_region="eu-west-1"
+
+# Replace (recreate) a single resource
+terraform apply -replace="aws_instance.web"
 
 # Plan the destroy without running it
 terraform plan -destroy
+
+# Destroy all the resources managed by Terraform
+terraform destroy
 
 # Destroy without the confirmation prompt (use with care)
 terraform destroy -auto-approve
@@ -1132,33 +1128,179 @@ terraform output
 terraform output -raw instance_ip
 terraform output -json
 
-# Inspect the state
-terraform state list
-terraform state show aws_instance.web
-
-# Move or remove a resource in the state (refactoring)
-terraform state mv aws_instance.web module.compute.aws_instance.web
-terraform state rm aws_instance.web
-
-# Import an existing resource into the state
-terraform import aws_instance.web i-1234567890abcdef0
-
-# Replace (recreate) a single resource
-terraform apply -replace="aws_instance.web"
+# Run Terraform in another directory without cd
+terraform -chdir=environments/prod plan
 
 # Workspaces (separate state per environment)
 terraform workspace list
 terraform workspace new staging
 terraform workspace select staging
+```
+
+### Terraform: short plan summary
+
+For a plan that is too long to read. Most of these need `jq` and a saved plan. A saved plan, and its JSON output, can contain secrets in plain text: do not commit or share them.
+
+```bash
+# Save the plan first, without printing the long output
+terraform plan -out=tfplan.out > /dev/null
+
+# One line per changed resource, plus the total
+terraform show -no-color tfplan.out | grep -E '^ +# .*(will|must|has moved)|^Plan:'
+
+# Only the names of the changed modules, with the number of changes in each
+terraform show -json tfplan.out \
+  | jq -r '.resource_changes[] | select(.change.actions != ["no-op"]) | .module_address // "root"' \
+  | sort | uniq -c
+
+# Number of changes per resource type
+terraform show -json tfplan.out \
+  | jq -r '.resource_changes[] | select(.change.actions != ["no-op"]) | .type' \
+  | sort | uniq -c | sort -rn
+
+# Only what will be deleted or replaced (check this before every apply)
+terraform show -json tfplan.out \
+  | jq -r '.resource_changes[] | select(.change.actions | index("delete"))
+      | "\(.change.actions | join("/"))\t\(.address)"'
+
+# Which attribute forces each replacement
+terraform show -json tfplan.out \
+  | jq -r '.resource_changes[] | select(.change.replace_paths)
+      | "\(.address): \(.change.replace_paths | map(map(tostring) | join(".")) | join(", "))"'
+
+# List the changes of one module only
+terraform show -no-color tfplan.out | grep '^  # module\.network\.'
+
+# Show the full details of one module only
+terraform show -no-color tfplan.out | awk '/^ +# [^(]|^Plan:/ {p = /module\.network/} p'
+
+# Short list without saving a plan file (errors and warnings are shown too)
+terraform plan -json \
+  | jq -r 'select(.type | IN("planned_change", "change_summary", "diagnostic"))."@message"'
+```
+
+One table with the changes per module. Add this function to your `~/.bashrc` or `~/.zshrc`:
+
+```bash
+# Usage: tfsum [plan file], the default is tfplan.out
+# Copies made with count/for_each and nested modules are added to their top-level module.
+# Imports, moves and "removed" blocks are not counted.
+tfsum() {
+  terraform show -json "${1:-tfplan.out}" | jq -r '
+    [ .resource_changes[]
+      | select(.change.actions - ["no-op", "read", "forget"] != [])
+      | { module: ((.address | capture("^(?<m>module\\.[^.\\[]+)").m) // "root"),
+          action: (if .change.actions | length > 1 then "replace" else .change.actions[0] end) } ]
+    | ["MODULE", "CREATE", "UPDATE", "REPLACE", "DELETE"],
+      (group_by(.module)[]
+       | [.[0].module] + [("create", "update", "replace", "delete") as $a | map(select(.action == $a)) | length])
+    | @tsv' | column -t
+}
+```
+
+Example output:
+
+```text
+MODULE          CREATE  UPDATE  REPLACE  DELETE
+module.app      4       4       2        4
+module.network  2       0       0        0
+root            0       1       0        0
+```
+
+### Terraform: modules
+
+```bash
+# Show the modules used by the configuration
+terraform modules
+
+# Download new or changed modules without a full init
+terraform get -update
+
+# Plan only one module (escape hatch, avoid in normal workflow)
+terraform plan -target=module.network
+
+# Plan only one copy of a module created with for_each (keep the single quotes)
+terraform plan -target='module.app["api"]'
+
+# Plan/apply only one resource (escape hatch, avoid in normal workflow)
+terraform plan -target=module.network.aws_vpc.main
+
+# List the resources of one module in the state
+terraform state list module.network
+
+# Run the tests of a module (*.tftest.hcl files)
+terraform test
+terraform test -filter=tests/basic.tftest.hcl
+```
+
+### Terraform: state and import
+
+```bash
+# Show the current state of Terraform-managed infrastructure
+terraform show
+
+# Inspect the state
+terraform state list
+terraform state show aws_instance.web
+
+# Back up the state before changing it (the file can contain secrets)
+terraform state pull > state-backup.json
+
+# Move or remove a resource in the state (refactoring), try with -dry-run first
+terraform state mv -dry-run aws_instance.web module.compute.aws_instance.web
+terraform state mv aws_instance.web module.compute.aws_instance.web
+terraform state rm aws_instance.web
+
+# Find changes made outside Terraform (drift), then accept them into the state
+terraform plan -refresh-only
+terraform apply -refresh-only
+
+# Refresh the state file with the real infrastructure (deprecated, use -refresh-only above)
+terraform refresh
+
+# Import an existing resource into the state
+terraform import aws_instance.web i-1234567890abcdef0
+
+# Write the code for resources listed in "import" blocks (review the file before using it)
+terraform plan -generate-config-out=generated.tf
+
+# Unlock Terraform (only when you are sure nobody else is running it)
+terraform force-unlock <LOCK_ID>
+```
+
+### Terraform: CI and troubleshooting
+
+```bash
+# Plan in CI: no questions, wait up to 5 minutes for the state lock
+terraform plan -input=false -no-color -lock-timeout=5m -out=tfplan.out
+
+# Exit code 0 = no changes, 1 = error, 2 = there are changes (good for drift checks)
+terraform plan -detailed-exitcode
+
+# Faster plan on a large state, but it does not see changes made outside Terraform
+terraform plan -refresh=false
+
+# Write a debug log to a file
+TF_LOG=DEBUG TF_LOG_PATH=terraform.log terraform plan
 
 # Evaluate expressions interactively against the current state
 terraform console
 
+# Evaluate one expression
+echo 'cidrsubnet("10.0.0.0/16", 8, 2)' | terraform console
+
 # Visualize the dependency graph
 terraform graph | dot -Tsvg > graph.svg
 
+# List the available Terraform providers
+terraform providers
+
 # Update the provider lock file for multiple platforms (fixes CI checksum errors)
 terraform providers lock -platform=linux_amd64 -platform=darwin_arm64
+
+# Download each provider only once for all projects (create the directory first)
+mkdir -p ~/.terraform.d/plugin-cache
+export TF_PLUGIN_CACHE_DIR="$HOME/.terraform.d/plugin-cache"
 ```
 
 [Back to top 🔝](#cli-commands-reference)
